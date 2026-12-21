@@ -80,6 +80,15 @@ struct ComparisonReport: Hashable, Sendable {
         var warnings: [String] = []
         if a.isPartial { warnings.append("A is partial. Unvisited code in A is unknown.") }
         if b.isPartial { warnings.append("B is partial. Unvisited code in B is unknown.") }
-        return ComparisonReport(scope: .mainExecutable, components: [main], warnings: warnings)
+        guard a.scope == .entireApp, b.scope == .entireApp else {
+            if a.scope != b.scope {
+                warnings.append("The shared scope is the main executable. Capture both entire apps to assess nested code.")
+            }
+            return ComparisonReport(scope: .mainExecutable, components: [main], warnings: warnings)
+        }
+        let nested = try compareNestedComponents(a: a, b: b)
+        return ComparisonReport(
+            scope: .entireApp, components: [main] + nested.components, warnings: warnings + nested.rootWarnings
+        )
     }
 }
