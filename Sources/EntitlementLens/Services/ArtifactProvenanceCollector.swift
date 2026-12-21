@@ -32,17 +32,23 @@ enum ArtifactProvenanceCollector {
     }
 
     static func collectInspectedCode(sourceURL: URL, analyzedURL: URL, slices: [MachOSlice]) throws -> ArtifactProvenance {
-        try collect(sourceURL: sourceURL, analyzedURL: analyzedURL, machOSlices: slices)
+        try collect(analyzedURL: analyzedURL, machOSlices: slices,
+                    sourceOperatingSystem: SourceOperatingSystemDetector.detect(containing: sourceURL))
+    }
+
+    /// Direct comparisons do not search parent directories for an extracted operating system.
+    static func collectSelectedExecutable(_ url: URL) throws -> ArtifactProvenance {
+        try collect(analyzedURL: url, machOSlices: MachOInspector.inspect(url), sourceOperatingSystem: nil)
     }
 
     static func collectFile(_ url: URL) throws -> ArtifactProvenance {
-        try collect(sourceURL: url, analyzedURL: url, machOSlices: [])
+        try collectInspectedCode(sourceURL: url, analyzedURL: url, slices: [])
     }
 
     private static func collect(
-        sourceURL: URL,
         analyzedURL: URL,
-        machOSlices: [MachOSlice]
+        machOSlices: [MachOSlice],
+        sourceOperatingSystem: SourceOperatingSystem?
     ) throws -> ArtifactProvenance {
         let standardizedURL = analyzedURL.standardizedFileURL
         var metadata = stat()
@@ -66,7 +72,7 @@ enum ArtifactProvenanceCollector {
             volumeName: volumeValues.volumeName,
             volumeUUID: volumeValues.volumeUUIDString,
             quarantineValue: try quarantineValue(standardizedURL),
-            sourceOperatingSystem: try SourceOperatingSystemDetector.detect(containing: sourceURL),
+            sourceOperatingSystem: sourceOperatingSystem,
             hostOperatingSystem: try SourceOperatingSystemDetector.current(),
             machOSlices: machOSlices
         )

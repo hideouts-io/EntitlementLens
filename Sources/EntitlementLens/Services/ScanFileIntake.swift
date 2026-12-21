@@ -24,13 +24,20 @@ enum ScanFileIntakeError: LocalizedError {
 /// Preflights one explicit root before replacing results; bundle descendants remain within the existing enumerator's scope.
 enum ScanFileIntake {
     static func validatedRoot(at url: URL) throws -> URL {
+        try validatedFile(at: url).url.standardizedFileURL
+    }
+
+    static func validatedFile(at url: URL) throws -> ClassifiedFile {
         guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
               url.path.hasPrefix("/"), !url.path.contains("\0") else {
             throw ScanFileIntakeError.invalidURL
         }
         try Task.checkCancellation()
         try checkReadableItem(url)
-        guard let file = try FileClassifier.classify(url), file.kind != .other else {
+        // A previously selected URL may cache the old executable’s size across an in-place update.
+        var currentURL = url
+        currentURL.removeAllCachedResourceValues()
+        guard let file = try FileClassifier.classify(currentURL), file.kind != .other else {
             throw ScanFileIntakeError.unsupported(url.path)
         }
         if file.kind == .bundle {
@@ -41,7 +48,7 @@ enum ScanFileIntake {
             }
         }
         try Task.checkCancellation()
-        return url.standardizedFileURL
+        return file
     }
 
     private static func checkReadableItem(_ url: URL) throws {
