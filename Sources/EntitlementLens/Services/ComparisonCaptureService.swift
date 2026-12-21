@@ -3,7 +3,7 @@ import Foundation
 
 enum ComparisonCaptureError: LocalizedError {
     case executableRequired
-    case mainOnly
+    case bundleRequired
     case outsideRoot(String)
     case replacedItem(String)
 
@@ -11,8 +11,8 @@ enum ComparisonCaptureError: LocalizedError {
         switch self {
         case .executableRequired:
             "Compare requires a Mach-O executable or a code bundle containing one. Use Scan File/App for property lists."
-        case .mainOnly:
-            "Choose Main executable only to compare these selections."
+        case .bundleRequired:
+            "Entire app comparison requires a code bundle. Choose an app or switch to Main executable only."
         case let .outsideRoot(path):
             "The code at \(path) resolves outside the selection. Choose an app with contained executables."
         case let .replacedItem(path):
@@ -32,14 +32,22 @@ extension ComparisonCapture {
         guard file.kind == .machO || file.kind == .bundle else {
             throw ComparisonCaptureError.executableRequired
         }
-        guard scope == .mainExecutable else { throw ComparisonCaptureError.mainOnly }
+        guard scope == .mainExecutable || file.kind == .bundle else { throw ComparisonCaptureError.bundleRequired }
         let selected = try ComparisonCodeRead(file: file)
         let main = try selected.finding()
         let capturedAt = Date()
+        let inventory: ComparisonInventory
+        switch scope {
+        case .mainExecutable:
+            inventory = ComparisonInventory(findings: [main], issues: [])
+        case .entireApp:
+            inventory = try await ComparisonInventory.collect(root: root, main: main, collectorBuild: collectorBuild)
+            try selected.verify()
+        }
         try Task.checkCancellation()
         return ComparisonCapture(
-            rootPath: root.path, capturedAt: capturedAt, scope: scope, findings: [main],
-            issues: [], isPartial: false, includeHidden: true, deepCarve: false,
+            rootPath: root.path, capturedAt: capturedAt, scope: scope, findings: inventory.findings,
+            issues: inventory.issues, isPartial: false, includeHidden: true, deepCarve: false,
             excludedPaths: [], collectorBuild: collectorBuild
         )
     }
