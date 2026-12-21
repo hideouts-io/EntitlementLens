@@ -29,10 +29,11 @@ struct CompareView: View {
                 Spacer()
                 Button("Clear") { store.clearComparison() }
                     .accessibilityIdentifier("compare.clear")
-                    .disabled(session.isBusy || (session.pair.a == nil && session.pair.b == nil))
+                    .disabled(session.isBusy || store.isWritingScan || (session.pair.a == nil && session.pair.b == nil))
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("compare.done")
+                    .disabled(store.isWritingScan)
             }
             HStack {
                 Picker("Next capture", selection: $store.comparison.scope) {
@@ -44,8 +45,10 @@ struct CompareView: View {
                 .fixedSize()
                 .accessibilityIdentifier("compare.scope")
                 Spacer()
+                Button("Open Saved Scan…") { store.chooseSavedScan() }
+                    .accessibilityIdentifier("compare.open")
             }
-            .disabled(session.isBusy)
+            .disabled(session.isBusy || store.isWritingScan)
             HStack(alignment: .top, spacing: 12) {
                 input(.a, selection: session.pair.a)
                 Button { store.swapComparison() } label: {
@@ -54,7 +57,7 @@ struct CompareView: View {
                 .accessibilityLabel("Swap A and B")
                 .accessibilityIdentifier("compare.swap")
                 .help("Reverse the comparison using captured values")
-                .disabled(session.isBusy || session.pair.report == nil)
+                .disabled(session.isBusy || store.isWritingScan || session.pair.report == nil)
                 .padding(.top, 10)
                 input(.b, selection: session.pair.b)
             }
@@ -78,6 +81,7 @@ struct CompareView: View {
         }
         .padding(20)
         .frame(minWidth: 800, idealWidth: 960, minHeight: 510, idealHeight: 660)
+        .interactiveDismissDisabled(store.isWritingScan)
         .onDisappear { store.cancelComparison() }
     }
 
@@ -110,16 +114,27 @@ struct CompareView: View {
                             .help(selection.capture.rootPath)
                     }
                     Spacer()
+                    if let selection, selection.savedFile == nil {
+                        Button { store.saveComparison(selection.capture) } label: {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+                        .help("Save Scan…").accessibilityLabel("Save \(side.rawValue) scan")
+                        .accessibilityIdentifier("compare.save.\(side.rawValue)")
+                    }
                     Button("Choose \(side.rawValue)…") { store.chooseForComparison(side) }
                         .accessibilityIdentifier("compare.choose.\(side.rawValue)")
                 }
-                .disabled(session.isBusy)
+                .disabled(session.isBusy || store.isWritingScan)
                 if let selection {
                     let capture = selection.capture
                     HStack {
-                        Text("Live")
+                        Text(selection.savedFile == nil ? "Live" : "Saved · Read-only")
                         Text("· \(capture.scope.title)")
-                        if capture.isPartial { Text("Partial").foregroundStyle(.orange).bold() }
+                        if capture.isPartial {
+                            Text("Partial").foregroundStyle(.orange).bold()
+                        } else {
+                            Text("Finished")
+                        }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("compare.origin.\(side.rawValue)")

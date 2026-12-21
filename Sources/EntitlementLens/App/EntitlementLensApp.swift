@@ -43,7 +43,14 @@ struct EntitlementLensApp: App {
                 Button("Compare…") { store.showsComparison = true }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .accessibilityIdentifier("compare.command")
-                    .disabled(store.showsComparison || store.showsResearchSubmission || store.savedCandidateSelection != nil)
+                    .disabled(store.isWritingScan || store.showsComparison || store.showsResearchSubmission || store.savedCandidateSelection != nil)
+                Button("Save Scan…") { store.saveCurrentScan() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .accessibilityIdentifier("scan.save-command")
+                    .disabled(!store.canSaveCurrentScan || store.showsComparison)
+                Button("Open Saved Scan…") { store.chooseSavedScan() }
+                    .accessibilityIdentifier("scan.open-command")
+                    .disabled(store.isWritingScan || store.showsComparison || store.showsResearchSubmission || store.savedCandidateSelection != nil)
                 Button("Open Saved Candidate…") {
                     store.chooseSavedCandidate()
                 }

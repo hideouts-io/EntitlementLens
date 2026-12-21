@@ -9,6 +9,7 @@ enum ComparisonSide: String, Sendable {
 struct ComparisonInput: Sendable, Identifiable {
     let id = UUID()
     let capture: ComparisonCapture
+    let savedFile: URL?
 }
 
 /// Only a complete, successful operation replaces the currently displayed pair.
@@ -69,7 +70,7 @@ extension ScanStore {
         let collector = CollectorBuildProvenance.bundled(in: .main)
         updateComparison("Reading \(side.rawValue)") { pair in
             let capture = try await ComparisonCapture.capture(at: url, scope: scope, collectorBuild: collector)
-            return try await pair.replacing(side, with: ComparisonInput(capture: capture))
+            return try await pair.replacing(side, with: ComparisonInput(capture: capture, savedFile: nil))
         }
     }
 
