@@ -244,6 +244,32 @@ final class NativeScopedIntakeUITests: XCTestCase {
     }
 
     @MainActor
+    func testWholeAppComparisonFindsHelperChangeOnce() throws {
+        let apps = directory.appendingPathComponent("Fixtures/Apps")
+        let before = apps.appendingPathComponent("Before.app", isDirectory: true)
+        let after = apps.appendingPathComponent("After.app", isDirectory: true)
+        let app = comparisonApplication()
+        let entire = element("compare.scope.entireApp", in: app)
+        XCTAssertTrue(entire.waitForExistence(timeout: 5))
+        XCTAssertTrue(entire.isHittable)
+        requireForeground(in: app)
+        entire.click()
+        selectComparisonInput(before, using: "compare.choose.A", in: app)
+        awaitComparisonValue("compare.hash.A", matching: try executableDigest(before.appendingPathComponent("Contents/MacOS/Fixture")), in: app)
+        selectComparisonInput(after, using: "compare.choose.B", in: app)
+        awaitComparisonValue("compare.hash.B", matching: try executableDigest(after.appendingPathComponent("Contents/MacOS/Fixture")), in: app)
+        awaitComparisonValue("compare.report.scope", matching: "Entire app", in: app)
+        XCTAssertFalse(element("compare.report.exclusions", in: app).exists)
+        awaitComparisonValue("compare.summary..", matching: "^0 added · 0 removed · 0 changed · [1-9][0-9]* unchanged .*", in: app)
+        let helper = "compare.summary.Contents/Helpers/Sync"
+        awaitComparisonValue(helper, matching: "^[1-9][0-9]* added · 0 removed · 0 changed .*", in: app)
+        XCTAssertEqual(app.staticTexts.matching(identifier: helper).count, 1)
+        XCTAssertFalse(element("compare.group.ambiguous", in: app).exists)
+        XCTAssertFalse(element("compare.group.unavailable", in: app).exists)
+        attachScreenshot(app, named: "Helper changed once with unchanged main declarations")
+    }
+
+    @MainActor
     private func requireForeground(in app: XCUIApplication) {
         XCTAssertEqual(app.state, .runningForeground, "Native acceptance interrupted. EntitlementLens lost foreground.")
     }

@@ -58,3 +58,17 @@ cp Fixture "$updated"
 /usr/bin/codesign --force --sign - --timestamp=none --identifier io.hideouts.fixture \
     --entitlements updated.entitlements "$updated"
 /usr/bin/codesign --verify --strict --all-architectures "$updated"
+
+# Change only the nested helper's declarations. Sign each enclosing bundle after adding its helper.
+for version in Before After; do
+    app="Fixtures/Apps/$version.app"
+    cp -R Fixtures/Apps/SelectedFixture.app "$app"
+    mkdir "$app/Contents/Helpers"
+    if [[ "$version" == Before ]]; then
+        cp Fixture "$app/Contents/Helpers/Sync"
+    else
+        cp Fixtures/Selected/Updated.universal "$app/Contents/Helpers/Sync"
+    fi
+    /usr/bin/codesign --force --sign - --timestamp=none --entitlements fixture.entitlements "$app"
+    /usr/bin/codesign --verify --strict --deep --all-architectures "$app"
+done

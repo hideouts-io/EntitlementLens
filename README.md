@@ -161,6 +161,8 @@ Choose **Compare…** (⇧⌘K), then **Choose A…** for the baseline and **Cho
 
 A match describes observed signed declarations. It does not establish file identity, version history or runtime access. Review signature status, per-architecture coverage and gaps before interpreting differences.
 
+The scope control applies to the **next capture**. Choose **Entire app** and capture both bundles again to include nested code. Main-only comparisons exclude helpers and extensions. Whole-app results group components by match status. A moved, conflicting or unassessed component can have incomplete evidence. Check the reported reasons before treating a one-sided record as a change.
+
 ## Entitlement and signature inspection
 
 EntitlementLens requests signing information through Security.framework, including `kSecCodeInfoEntitlementsDict`. For a universal binary, it constructs architecture-specific static-code views with `kSecCodeAttributeArchitecture` instead of assuming that every slice has identical declarations.
