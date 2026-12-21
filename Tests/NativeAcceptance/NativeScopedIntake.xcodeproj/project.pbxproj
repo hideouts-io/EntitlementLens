@@ -1,0 +1,16 @@
+// !$*UTF8*$!
+{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+A00000000000000000000001 = {isa = PBXProject; buildConfigurationList = A00000000000000000000002; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A00000000000000000000003; productRefGroup = A00000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000005); attributes = {LastUpgradeCheck = 2700;}; };
+A00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000010); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;};
+A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000006,A00000000000000000000004); sourceTree = "<group>";};
+A00000000000000000000004 = {isa = PBXGroup; children = (A00000000000000000000007); name = Products; sourceTree = "<group>";};
+A00000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000008; buildPhases = (A00000000000000000000009,A00000000000000000000011); buildRules = (); dependencies = (); name = NativeScopedIntakeUITests; productName = NativeScopedIntakeUITests; productReference = A00000000000000000000007; productType = "com.apple.product-type.bundle.ui-testing";};
+A00000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeScopedIntakeUITests.swift; sourceTree = "<group>";};
+A00000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NativeScopedIntakeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+A00000000000000000000008 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000012); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;};
+A00000000000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000013); runOnlyForDeploymentPostprocessing = 0;};
+A00000000000000000000010 = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = macosx;}; name = Debug;};
+A00000000000000000000011 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+A00000000000000000000012 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = io.hideouts.EntitlementLens.NativeScopedIntakeUITests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 6.0; GENERATE_INFOPLIST_FILE = YES; CODE_SIGN_IDENTITY = "-"; CODE_SIGN_STYLE = Manual; ENABLE_HARDENED_RUNTIME = NO; MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = macosx;}; name = Debug;};
+A00000000000000000000013 = {isa = PBXBuildFile; fileRef = A00000000000000000000006;};
+}; rootObject = A00000000000000000000001; }

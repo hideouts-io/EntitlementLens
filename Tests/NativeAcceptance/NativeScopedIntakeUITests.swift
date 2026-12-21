@@ -1,0 +1,397 @@
+import CryptoKit
+import Darwin
+import Foundation
+import XCTest
+
+final class NativeScopedIntakeUITests: XCTestCase {
+    // The runner copies this target into a fresh private directory alongside its app and fixtures.
+    private let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().resolvingSymlinksInPath()
+
+    @MainActor
+    func testFileAndAppScopeCancellationErrorsStopAndRecovery() throws {
+        continueAfterFailure = false
+        // XCTest calls this for unexpected UI blocking a requested action. Expected pickers
+        // and rejection alerts are direct targets below. Never inspect or dismiss other UI.
+        addUIInterruptionMonitor(withDescription: "Stop on an unexpected window") { _ in
+            XCTFail("Native acceptance interrupted. Unexpected UI blocked a test action.")
+            return false
+        }
+        let appURL = directory.appendingPathComponent("Apps/EntitlementLens.app")
+        let app = XCUIApplication(url: appURL)
+        addTeardownBlock { @MainActor () async throws in
+            app.terminate()
+        }
+        let fixtures = directory.appendingPathComponent("Fixtures", isDirectory: true)
+        let originals = try fixtureSnapshots(in: fixtures)
+        XCTAssertEqual(originals.filter { $0.key.hasPrefix("Apps/StopFixture.app/Contents/Resources/") }.count, 4_000)
+        addTeardownBlock { [self] () throws in
+            XCTAssertEqual(try fixtureSnapshots(in: fixtures), originals,
+                "Native intake must preserve fixture bytes, digest, mode, modification time, and identity.")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: appURL.path), "Prepare the isolated committed app bundle before native execution.")
+        app.launch()
+        app.activate()
+        let readinessDeadline = ProcessInfo.processInfo.systemUptime + 10
+        let foreground = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "state == %@", NSNumber(value: XCUIApplication.State.runningForeground.rawValue)),
+            object: app)
+        let foregroundReady = XCTWaiter.wait(for: [foreground], timeout: 10) == .completed
+        if !foregroundReady {
+            attachAppHierarchy(app, named: "Scoped intake app not foreground within readiness deadline")
+        }
+        XCTAssertTrue(foregroundReady, "The test app must own foreground before native input.")
+        let initialIntake = app.buttons["scan.choose-file-app"]
+        let remainingReadiness = max(0, readinessDeadline - ProcessInfo.processInfo.systemUptime)
+        let initialReady = initialIntake.waitForExistence(timeout: remainingReadiness)
+        if !initialReady {
+            attachAppHierarchy(app, named: "Scoped intake toolbar readiness failure")
+        }
+        XCTAssertTrue(initialReady)
+        XCTAssertEqual(app.state, .runningForeground)
+        attachAppHierarchy(app, named: "Initial app hierarchy before scoped intake click")
+
+        let executable = fixtures.appendingPathComponent("Selected/SelectedExecutable.universal")
+        beginIntake(in: app)
+        choosePath(executable, in: app)
+        awaitStatus("idle", in: app)
+        XCTAssertEqual(try value("results.scan-roots", in: app), executable.path)
+        XCTAssertEqual(try value("results.retained-count", in: app), "1")
+        XCTAssertEqual(try retainedPaths(in: app), [executable.path])
+        XCTAssertFalse(scanErrorMessage(in: app).exists)
+        attachScreenshot(app, named: "Selected executable is the only retained root")
+
+        // Show all retained records before the bundle checks.
+        let showEmpty = element("results.show-empty-skipped", in: app)
+        XCTAssertTrue(showEmpty.exists)
+        requireForeground(in: app)
+        showEmpty.click()
+
+        let selectedApp = fixtures.appendingPathComponent("Apps/SelectedFixture.app", isDirectory: true)
+        beginIntake(in: app)
+        choosePath(selectedApp, in: app)
+        awaitStatus("idle", in: app)
+        XCTAssertEqual(try value("results.scan-roots", in: app), selectedApp.path)
+        let bundlePaths = try retainedPaths(in: app)
+        XCTAssertTrue(bundlePaths.contains(selectedApp.path))
+        XCTAssertTrue(bundlePaths.contains(selectedApp.appendingPathComponent("Contents/MacOS/Fixture").path))
+        XCTAssertTrue(bundlePaths.allSatisfy { $0 == selectedApp.path || $0.hasPrefix(selectedApp.path + "/") })
+        XCTAssertFalse(bundlePaths.contains(fixtures.appendingPathComponent("Apps/UnselectedSibling.universal").path))
+        XCTAssertFalse(scanErrorMessage(in: app).exists)
+        attachScreenshot(app, named: "Selected application retains only its root and descendants")
+
+        let retainedBundle = try resultSnapshot(in: app)
+        beginIntake(in: app)
+        cancelPanel(in: app)
+        XCTAssertEqual(try resultSnapshot(in: app), retainedBundle, "Picker cancellation must preserve the existing scan.")
+        attachScreenshot(app, named: "Picker cancellation preserves the selected app result")
+
+        for (path, milestone) in [
+            (fixtures.appendingPathComponent("unsupported.txt"), "Unsupported text is rejected without replacing results"),
+            (fixtures.appendingPathComponent("selected-symlink"), "Final symlink is rejected without replacing results"),
+            (fixtures.appendingPathComponent("Apps/Malformed.app"), "Malformed application is rejected without replacing results")
+        ] {
+            beginIntake(in: app)
+            choosePath(path, in: app)
+            let message = scanErrorMessage(in: app)
+            XCTAssertTrue(message.waitForExistence(timeout: 10))
+            XCTAssertFalse(try XCTUnwrap(message.value as? String).isEmpty)
+            attachScreenshot(app, named: milestone)
+            let dismiss = app.buttons["scan.error-dismiss"]
+            XCTAssertTrue(dismiss.exists)
+            dismiss.click()
+            assertDisappeared(message, timeout: 5)
+            XCTAssertEqual(try resultSnapshot(in: app), retainedBundle,
+                "A rejected intake must not clear or recreate the prior finding identities.")
+        }
+
+        let stopApp = fixtures.appendingPathComponent("Apps/StopFixture.app", isDirectory: true)
+        beginIntake(in: app)
+        choosePath(stopApp, in: app)
+        let status = element("results.scan-status", in: app)
+        let retainedCount = element("results.retained-count", in: app)
+        XCTAssertTrue(retainedCount.exists)
+        _ = try XCTUnwrap(Int(try value("results.retained-count", in: app)))
+        let runningWithResults = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value MATCHES %@", "^[1-9][0-9]*$"), object: retainedCount)
+        XCTAssertEqual(XCTWaiter.wait(for: [runningWithResults], timeout: 30), .completed,
+            "The controlled workload must still be scanning with partial results before Stop is tested.")
+        XCTAssertEqual(status.value as? String, "scanning")
+        let stop = app.buttons["scan.stop"]
+        XCTAssertTrue(stop.isEnabled)
+        requireForeground(in: app)
+        stop.click()
+        awaitStatus("cancelled", in: app)
+        XCTAssertEqual(try value("results.scan-roots", in: app), stopApp.path)
+        XCTAssertTrue(element("results.cancelled-coverage", in: app).exists)
+        XCTAssertFalse(stop.exists)
+        let cancelled = try exportSnapshot(in: app, to: directory.appendingPathComponent("BeforeCancel"))
+        XCTAssertGreaterThan(cancelled.retainedCount, 0)
+        XCTAssertLessThan(cancelled.retainedCount, 4_003)
+        XCTAssertTrue(cancelled.rows.allSatisfy { $0.path == stopApp.path || $0.path.hasPrefix(stopApp.path + "/") })
+        attachScreenshot(app, named: "Stop retains scoped partial results with cancelled coverage")
+
+        // This real picker round trip gives cancelled workers an opportunity to complete without a sleep.
+        beginIntake(in: app)
+        cancelPanel(in: app)
+        XCTAssertEqual(try exportSnapshot(in: app, to: directory.appendingPathComponent("AfterCancel")), cancelled,
+            "Cancelled retained counts and finding identities must remain stable through later interaction.")
+
+        beginIntake(in: app)
+        choosePath(executable, in: app)
+        awaitStatus("idle", in: app)
+        XCTAssertEqual(try value("results.scan-roots", in: app), executable.path)
+        XCTAssertEqual(try value("results.retained-count", in: app), "1")
+        XCTAssertEqual(try retainedPaths(in: app), [executable.path])
+        XCTAssertFalse(element("results.cancelled-coverage", in: app).exists)
+        XCTAssertFalse(scanErrorMessage(in: app).exists)
+        attachScreenshot(app, named: "Valid executable scan recovers after rejected and cancelled intake")
+    }
+
+    @MainActor
+    private func requireForeground(in app: XCUIApplication) {
+        XCTAssertEqual(app.state, .runningForeground, "Native acceptance interrupted. EntitlementLens lost foreground.")
+    }
+
+    @MainActor
+    private func beginIntake(in app: XCUIApplication) {
+        requireForeground(in: app)
+        let button = app.buttons["scan.choose-file-app"]
+        let exists = button.waitForExistence(timeout: 5)
+        if !exists {
+            attachAppHierarchy(app, named: "Scoped intake button unavailable")
+        }
+        XCTAssertTrue(exists)
+        XCTAssertTrue(button.isEnabled)
+        let hittable = button.isHittable
+        if !hittable {
+            attachAppHierarchy(app, named: "Scoped intake button not hittable")
+        }
+        XCTAssertTrue(hittable)
+        button.click()
+        XCTAssertTrue(app.dialogs.matching(identifier: "open-panel").firstMatch.waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func choosePath(_ path: URL, in app: XCUIApplication) {
+        let panel = app.dialogs.matching(identifier: "open-panel").firstMatch
+        XCTAssertTrue(panel.exists)
+        panel.typeKey("g", modifierFlags: [.command, .shift])
+        let field = app.textFields["PathTextField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeKey("a", modifierFlags: [.command])
+        field.typeText(path.path)
+        XCTAssertEqual(field.value as? String, path.path)
+        field.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        assertDisappeared(app.sheets["GoToWindow"], timeout: 5)
+        let confirm = app.buttons["OKButton"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.isEnabled)
+        let confirmHittable = confirm.isHittable
+        let confirmContained = panel.frame.contains(confirm.frame)
+        if !confirmHittable || !confirmContained {
+            attachAppHierarchy(app, named: "Picker confirmation button outside panel or not hittable")
+            attachScreenshot(app, named: "Picker confirmation layout failure")
+        }
+        XCTAssertTrue(confirmHittable, "The picker confirmation button must be hittable before native input.")
+        XCTAssertTrue(confirmContained, "The complete picker confirmation button must be inside the panel bounds.")
+        confirm.click()
+        assertDisappeared(panel, timeout: 5)
+    }
+
+    @MainActor
+    private func cancelPanel(in app: XCUIApplication) {
+        let panel = app.dialogs.matching(identifier: "open-panel").firstMatch
+        XCTAssertTrue(panel.exists)
+        panel.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        assertDisappeared(panel, timeout: 5)
+    }
+
+    @MainActor
+    private func awaitStatus(_ expected: String, in app: XCUIApplication) {
+        let target = element("results.scan-status", in: app)
+        XCTAssertTrue(target.waitForExistence(timeout: 10))
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: target)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 30), .completed)
+        XCTAssertEqual(target.value as? String, expected)
+    }
+
+    @MainActor
+    private func scanErrorMessage(in app: XCUIApplication) -> XCUIElement {
+        // The native SwiftUI alert exposes its message with this observed AppKit identifier.
+        app.sheets.containing(.button, identifier: "scan.error-dismiss").staticTexts["_NS:58"]
+    }
+
+    @MainActor
+    private func exportSnapshot(in app: XCUIApplication, to folder: URL) throws -> IntakeResult {
+        let root = try value("results.scan-roots", in: app)
+        let count = try XCTUnwrap(Int(try value("results.retained-count", in: app)))
+        let status = try value("results.scan-status", in: app)
+        XCTAssertEqual(status, "cancelled")
+        XCTAssertTrue(element("results.cancelled-coverage", in: app).exists)
+        let visible = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "result.path.")).firstMatch
+        XCTAssertTrue(visible.waitForExistence(timeout: 5))
+        let row = IntakeRow(identifier: visible.identifier, path: try XCTUnwrap(visible.value as? String))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let file = folder.appendingPathComponent("EntitlementLens-results.json")
+        let menu = element("export.menu", in: app)
+        XCTAssertTrue(menu.isHittable)
+        requireForeground(in: app)
+        menu.click()
+        let json = app.menuItems["export.json"]
+        XCTAssertTrue(json.waitForExistence(timeout: 5))
+        json.click()
+        let panel = app.dialogs["save-panel"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        let name = app.textFields["saveAsNameTextField"]
+        XCTAssertEqual(name.value as? String, file.lastPathComponent)
+        panel.typeKey("g", modifierFlags: [.command, .shift])
+        let field = app.textFields["PathTextField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeKey("a", modifierFlags: [.command])
+        field.typeText(folder.path)
+        XCTAssertEqual(field.value as? String, folder.path)
+        field.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        assertDisappeared(app.sheets["GoToWindow"], timeout: 5)
+        XCTAssertEqual(name.value as? String, file.lastPathComponent)
+        let save = app.buttons["OKButton"]
+        XCTAssertTrue(save.isEnabled && save.isHittable)
+        save.click()
+        assertDisappeared(panel, timeout: 5)
+        let written = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            FileManager.default.fileExists(atPath: file.path)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [written], timeout: 30), .completed)
+        let rows = try checkedRows(data: Data(contentsOf: file), count: count, root: root)
+        XCTAssertTrue(rows.contains(row), "Displayed finding must match exported identity and path.")
+        return IntakeResult(roots: root, retainedCount: count, status: status, rows: rows)
+    }
+
+    private func checkedRows(data: Data, count: Int, root: String) throws -> [IntakeRow] {
+        let records = try JSONDecoder().decode([ExportedIdentity].self, from: data)
+        guard records.count == count else { throw SnapshotError.incomplete }
+        guard Set(records.map(\.id)).count == count else { throw SnapshotError.duplicate }
+        guard records.allSatisfy({ $0.path == root || $0.path.hasPrefix(root + "/") }) else {
+            throw SnapshotError.outside
+        }
+        return records.map { IntakeRow(identifier: "result.path.\($0.id.uuidString)", path: $0.path) }
+            .sorted { $0.identifier < $1.identifier }
+    }
+
+    func testFullSnapshotDetectsMissingOrSubstitutedFinding() throws {
+        let root = "/Test.app"
+        let first = ExportedIdentity(id: UUID(), path: root)
+        let hidden = ExportedIdentity(id: UUID(), path: root + "/helper")
+        let baseline = try checkedRows(data: JSONEncoder().encode([first, hidden]), count: 2, root: root)
+        for records in [[first], [first, first], [first, ExportedIdentity(id: hidden.id, path: root + ".sibling")]] {
+            let data = try JSONEncoder().encode(records)
+            XCTAssertThrowsError(try checkedRows(data: data, count: 2, root: root))
+        }
+        for changed in [ExportedIdentity(id: UUID(), path: hidden.path),
+                        ExportedIdentity(id: hidden.id, path: root + "/another")] {
+            let data = try JSONEncoder().encode([first, changed])
+            XCTAssertNotEqual(try checkedRows(data: data, count: 2, root: root), baseline)
+        }
+        XCTAssertEqual(try checkedRows(data: JSONEncoder().encode([hidden, first]), count: 2, root: root), baseline)
+    }
+
+    private struct ExportedIdentity: Codable {
+        let id: UUID
+        let path: String
+    }
+    private enum SnapshotError: Error { case incomplete, duplicate, outside }
+
+    @MainActor
+    private func retainedPaths(in app: XCUIApplication) throws -> [String] {
+        try retainedRows(in: app).map(\.path).sorted()
+    }
+
+    @MainActor
+    private func retainedRows(in app: XCUIApplication) throws -> [IntakeRow] {
+        let fields = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "result.path.")).allElementsBoundByAccessibilityElement
+        return try fields.map { IntakeRow(identifier: $0.identifier, path: try XCTUnwrap($0.value as? String)) }.sorted { $0.identifier < $1.identifier }
+    }
+
+    @MainActor
+    private func resultSnapshot(in app: XCUIApplication) throws -> IntakeResult {
+        let count = try XCTUnwrap(Int(try value("results.retained-count", in: app)))
+        return IntakeResult(roots: try value("results.scan-roots", in: app), retainedCount: count,
+            status: try value("results.scan-status", in: app), rows: try retainedRows(in: app))
+    }
+
+    @MainActor
+    private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    @MainActor
+    private func value(_ identifier: String, in app: XCUIApplication) throws -> String {
+        let target = element(identifier, in: app)
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        return try XCTUnwrap(target.value as? String, "Expected a stable accessibility value for \(identifier).")
+    }
+
+    @MainActor
+    private func assertDisappeared(_ element: XCUIElement, timeout: TimeInterval) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: timeout), .completed)
+    }
+
+    private func fixtureSnapshots(in root: URL) throws -> [String: IntakeFixtureSnapshot] {
+        let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        var snapshots: [String: IntakeFixtureSnapshot] = [:]
+        for entry in enumerator {
+            let url = try XCTUnwrap(entry as? URL)
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            let kind = metadata.st_mode & S_IFMT
+            guard kind == S_IFREG || kind == S_IFLNK else { continue }
+            let relative = String(url.path.dropFirst(root.path.count + 1))
+            let bytes = kind == S_IFREG ? try Data(contentsOf: url) : Data(try FileManager.default.destinationOfSymbolicLink(atPath: url.path).utf8)
+            snapshots[relative] = IntakeFixtureSnapshot(bytes: bytes.count,
+                sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
+                mode: UInt16(metadata.st_mode & 0o7777), modifiedSeconds: Int64(metadata.st_mtimespec.tv_sec),
+                modifiedNanoseconds: Int64(metadata.st_mtimespec.tv_nsec), device: metadata.st_dev, inode: metadata.st_ino)
+        }
+        return snapshots
+    }
+
+    @MainActor
+    private func attachAppHierarchy(_ app: XCUIApplication, named name: String) {
+        let attachment = XCTAttachment(string: app.debugDescription)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    private func attachScreenshot(_ app: XCUIApplication, named name: String) {
+        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+private struct IntakeRow: Equatable {
+    let identifier: String
+    let path: String
+}
+
+private struct IntakeResult: Equatable {
+    let roots: String
+    let retainedCount: Int
+    let status: String
+    let rows: [IntakeRow]
+}
+
+private struct IntakeFixtureSnapshot: Equatable {
+    let bytes: Int
+    let sha256: String
+    let mode: UInt16
+    let modifiedSeconds: Int64
+    let modifiedNanoseconds: Int64
+    let device: dev_t
+    let inode: ino_t
+}

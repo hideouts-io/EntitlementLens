@@ -319,6 +319,17 @@ swift build
 swift test
 ```
 
+### Native acceptance on macOS
+
+Use a clean checkout, full Xcode and a quiet, unlocked Mac. Run `/bin/bash script/run_native_acceptance.sh --preflight` to compile the XCTest target and check fixture generation and restoration without launching the app. For the interactive run, package locally with ad hoc signing and run the same harness against the resulting revision.
+
+```bash
+ENTITLEMENTLENS_CODESIGN_IDENTITY=- /bin/bash script/build_app.sh
+/bin/bash script/run_native_acceptance.sh
+```
+
+The runner uses a separate test identity. It verifies scope, invalid input, picker cancellation, Stop, every retained ID and path in two JSON exports, recovery and fixture integrity. A separate test rejects incomplete or substituted rows. Keep the printed run directory private. It contains the result bundle, manifests and logs under `.build/`. If another window interrupts, repeat the complete test on an idle desktop. Preflight and hosted tests cannot establish native acceptance.
+
 Run the bounded research-consumer validation and retain its representative exports:
 
 ```bash
