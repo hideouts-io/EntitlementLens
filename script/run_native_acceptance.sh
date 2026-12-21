@@ -106,6 +106,7 @@ test_class=NativeScopedIntakeUITests/NativeScopedIntakeUITests
     -test-timeouts-enabled YES -maximum-test-execution-time-allowance 540 \
     "-only-testing:$test_class/testFullSnapshotDetectsMissingOrSubstitutedFinding" \
     "-only-testing:$test_class/testFileAndAppScopeCancellationErrorsStopAndRecovery" \
+    "-only-testing:$test_class/testLiveMainExecutableComparison" \
     -resultBundlePath "$run/NativeScopedIntake.xcresult" > native.log 2>&1 || {
     if /usr/bin/grep -Fq 'Native acceptance interrupted.' native.log; then
         printf 'Incomplete. Desktop interruption.\n' > status
@@ -115,7 +116,7 @@ test_class=NativeScopedIntakeUITests/NativeScopedIntakeUITests
 }
 /usr/bin/xcrun xcresulttool get test-results summary --path "$run/NativeScopedIntake.xcresult" > summary.json
 [[ "$(/usr/bin/plutil -extract result raw -o - summary.json)" == Passed &&
-   "$(/usr/bin/plutil -extract passedTests raw -o - summary.json)" == 2 &&
-   "$(/usr/bin/plutil -extract totalTestCount raw -o - summary.json)" == 2 ]] ||
-    fail "Both the scoped intake flow and the independent snapshot check must pass."
-outcome="Scoped intake, snapshot checks and fixture integrity passed."
+   "$(/usr/bin/plutil -extract passedTests raw -o - summary.json)" == 3 &&
+   "$(/usr/bin/plutil -extract totalTestCount raw -o - summary.json)" == 3 ]] ||
+    fail "All selected native tests must pass without skips."
+outcome="Scoped intake, comparison, snapshot checks and fixture integrity passed."
