@@ -19,15 +19,20 @@ struct EntitlementComparisonView: View {
                 PagedTextView(text: warning)
             }
             PagedEvidenceView(items: comparison.scopes) { scope in
-                CounterpartScopeView(comparison: scope)
+                EntitlementScopeView(comparison: scope, left: "Source", right: "Installed",
+                    prefix: "counterpart", changeTitle: { $0.title })
             }
         }
         .accessibilityIdentifier("counterpart.entitlements")
     }
 }
 
-private struct CounterpartScopeView: View {
+struct EntitlementScopeView: View {
     let comparison: EntitlementScopeComparison
+    let left: String
+    let right: String
+    let prefix: String
+    let changeTitle: (EntitlementDifferenceKind) -> String
 
     private var scopeIdentifier: String {
         switch comparison.scope {
@@ -40,24 +45,24 @@ private struct CounterpartScopeView: View {
         GroupBox(comparison.scope.title) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(comparison.summary).font(.callout).textSelection(.enabled)
-                evidence(comparison.source, label: "Source")
-                evidence(comparison.installed, label: "Installed")
+                evidence(comparison.source, label: left)
+                evidence(comparison.installed, label: right)
                 if !comparison.entries.isEmpty {
                     DisclosureGroup("Declarations (\(comparison.entries.count))") {
                         PagedEvidenceView(items: comparison.entries) { entry in
                             DisclosureGroup {
-                                value(entry.sourceValue, evidence: comparison.source, label: "Source")
-                                value(entry.installedValue, evidence: comparison.installed, label: "Installed")
+                                value(entry.sourceValue, evidence: comparison.source, label: left)
+                                value(entry.installedValue, evidence: comparison.installed, label: right)
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(entry.key).font(.body.monospaced()).textSelection(.enabled)
-                                    Text(entry.result.title).font(.caption).foregroundStyle(.secondary)
+                                    Text(changeTitle(entry.result)).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                            .accessibilityIdentifier("counterpart.entry.\(scopeIdentifier).\(entry.key)")
+                            .accessibilityIdentifier("\(prefix).entry.\(scopeIdentifier).\(entry.key)")
                         }
                     }
-                    .accessibilityIdentifier("counterpart.scope.\(scopeIdentifier)")
+                    .accessibilityIdentifier("\(prefix).scope.\(scopeIdentifier)")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

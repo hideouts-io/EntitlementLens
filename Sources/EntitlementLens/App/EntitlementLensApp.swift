@@ -40,6 +40,10 @@ struct EntitlementLensApp: App {
                     store.chooseFolderAndScan()
                 }
                 .keyboardShortcut("o", modifiers: [.command])
+                Button("Compare…") { store.showsComparison = true }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .accessibilityIdentifier("compare.command")
+                    .disabled(store.showsComparison || store.showsResearchSubmission || store.savedCandidateSelection != nil)
                 Button("Open Saved Candidate…") {
                     store.chooseSavedCandidate()
                 }

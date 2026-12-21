@@ -148,6 +148,102 @@ final class NativeScopedIntakeUITests: XCTestCase {
     }
 
     @MainActor
+    private func comparisonApplication() -> XCUIApplication {
+        continueAfterFailure = false
+        addUIInterruptionMonitor(withDescription: "Stop on an unexpected window") { _ in
+            XCTFail("Native acceptance interrupted. Unexpected UI blocked a comparison action.")
+            return false
+        }
+        let app = XCUIApplication(url: directory.appendingPathComponent("Apps/EntitlementLens.app"))
+        addTeardownBlock { @MainActor () async throws in app.terminate() }
+        launchComparison(in: app)
+        return app
+    }
+
+    @MainActor
+    private func launchComparison(in app: XCUIApplication) {
+        app.launch()
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        compareAction("compare.show", in: app)
+        XCTAssertTrue(app.buttons["compare.choose.A"].waitForExistence(timeout: 5))
+        XCTAssertFalse(element("compare.hash.A", in: app).exists)
+        XCTAssertFalse(element("compare.hash.B", in: app).exists)
+        XCTAssertFalse(app.buttons["compare.swap"].isEnabled)
+    }
+
+    @MainActor
+    private func compareAction(_ identifier: String, in app: XCUIApplication) {
+        let button = app.buttons[identifier]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertTrue(button.isEnabled && button.isHittable, "Control unavailable: \(identifier)")
+        requireForeground(in: app)
+        button.click()
+    }
+
+    @MainActor
+    private func selectComparisonInput(_ url: URL, using identifier: String, in app: XCUIApplication) {
+        compareAction(identifier, in: app)
+        XCTAssertTrue(app.dialogs["open-panel"].waitForExistence(timeout: 5))
+        choosePath(url, in: app)
+    }
+
+    @MainActor
+    private func awaitComparisonValue(_ identifier: String, matching pattern: String, in app: XCUIApplication) {
+        let target = element(identifier, in: app)
+        XCTAssertTrue(target.waitForExistence(timeout: 15))
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value MATCHES %@", pattern), object: target)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed, "Unexpected result for \(identifier)")
+    }
+
+    private func executableDigest(_ url: URL) throws -> String {
+        SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    @MainActor
+    func testLiveMainExecutableComparison() throws {
+        let fixtures = directory.appendingPathComponent("Fixtures")
+        let original = fixtures.appendingPathComponent("Selected/SelectedExecutable.universal")
+        let update = fixtures.appendingPathComponent("Selected/Updated.universal")
+        let firstHash = try executableDigest(original)
+        let secondHash = try executableDigest(update)
+        XCTAssertNotEqual(firstHash, secondHash)
+        let slot = directory.appendingPathComponent("LiveInput.universal")
+        try FileManager.default.copyItem(at: original, to: slot)
+        let app = comparisonApplication()
+        selectComparisonInput(slot, using: "compare.choose.A", in: app)
+        awaitComparisonValue("compare.hash.A", matching: firstHash, in: app)
+        compareAction("compare.choose.B", in: app)
+        XCTAssertTrue(app.dialogs["open-panel"].waitForExistence(timeout: 5))
+        cancelPanel(in: app)
+        XCTAssertEqual(try value("compare.hash.A", in: app), firstHash)
+        XCTAssertFalse(element("compare.hash.B", in: app).exists)
+
+        // Replace only the disposable copy. A must still describe the previous bytes.
+        try FileManager.default.moveItem(at: slot, to: directory.appendingPathComponent("Previous.universal"))
+        try FileManager.default.copyItem(at: update, to: slot)
+        selectComparisonInput(slot, using: "compare.choose.B", in: app)
+        awaitComparisonValue("compare.hash.B", matching: secondHash, in: app)
+        XCTAssertEqual(try value("compare.hash.A", in: app), firstHash)
+        XCTAssertTrue(element("compare.report.exclusions", in: app).exists)
+        awaitComparisonValue("compare.summary..", matching: "^[1-9][0-9]* added · 0 removed · 0 changed .*", in: app)
+        attachScreenshot(app, named: "Same path, different signed evidence")
+        compareAction("compare.swap", in: app)
+        awaitComparisonValue("compare.hash.A", matching: secondHash, in: app)
+        XCTAssertEqual(try value("compare.hash.B", in: app), firstHash)
+        awaitComparisonValue("compare.summary..", matching: "^0 added · [1-9][0-9]* removed · 0 changed .*", in: app)
+        let prior = try value("compare.summary..", in: app)
+        selectComparisonInput(fixtures.appendingPathComponent("unsupported.txt"), using: "compare.choose.B", in: app)
+        XCTAssertTrue(element("compare.error", in: app).waitForExistence(timeout: 10))
+        XCTAssertEqual(try value("compare.hash.A", in: app), secondHash)
+        XCTAssertEqual(try value("compare.hash.B", in: app), firstHash)
+        XCTAssertEqual(try value("compare.summary..", in: app), prior)
+        XCTAssertEqual(try executableDigest(slot), secondHash)
+        app.terminate()
+        launchComparison(in: app)
+    }
+
+    @MainActor
     private func requireForeground(in app: XCUIApplication) {
         XCTAssertEqual(app.state, .runningForeground, "Native acceptance interrupted. EntitlementLens lost foreground.")
     }

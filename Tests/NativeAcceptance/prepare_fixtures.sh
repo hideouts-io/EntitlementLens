@@ -49,3 +49,12 @@ for name in SelectedFixture StopFixture; do
     /usr/bin/codesign --force --sign - --timestamp=none --entitlements fixture.entitlements "$bundle"
     /usr/bin/codesign --verify --deep --strict --all-architectures "$bundle"
 done
+
+# The second version declares one additional capability on both architectures.
+cp fixture.entitlements updated.entitlements
+/usr/bin/plutil -insert 'com\.apple\.security\.network\.client' -bool YES updated.entitlements
+updated=Fixtures/Selected/Updated.universal
+cp Fixture "$updated"
+/usr/bin/codesign --force --sign - --timestamp=none --identifier io.hideouts.fixture \
+    --entitlements updated.entitlements "$updated"
+/usr/bin/codesign --verify --strict --all-architectures "$updated"

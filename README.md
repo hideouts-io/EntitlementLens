@@ -155,6 +155,12 @@ Quick scopes include:
 
 Whole-machine scans can be expensive and may encounter TCC-protected, transient, or synthetic filesystem locations. A smaller, hypothesis-driven scope is easier to validate and reproduce.
 
+## Comparing apps and versions
+
+Choose **Compare…** (⇧⌘K), then **Choose A…** for the baseline and **Choose B…** for the second app or Mach-O file. Each selection captures the main executable once. A stays available if B replaces the file at the same path. **Swap** reverses the direction without rereading either file. Cancelling or rejecting a selection keeps the last valid results. **Clear** or quitting discards both selections. The current scan stays separate.
+
+A match describes observed signed declarations. It does not establish file identity, version history or runtime access. Review signature status, per-architecture coverage and gaps before interpreting differences.
+
 ## Entitlement and signature inspection
 
 EntitlementLens requests signing information through Security.framework, including `kSecCodeInfoEntitlementsDict`. For a universal binary, it constructs architecture-specific static-code views with `kSecCodeAttributeArchitecture` instead of assuming that every slice has identical declarations.

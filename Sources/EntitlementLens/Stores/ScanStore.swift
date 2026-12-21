@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 final class ScanStore {
+    var showsComparison = false
+    var comparison = ComparisonSession()
     private let collectorBuild = CollectorBuildProvenance.bundled(in: .main)
     var findings: [ScanFinding] = []
     var issues: [ScanIssue] = []

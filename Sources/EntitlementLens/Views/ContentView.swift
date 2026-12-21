@@ -58,6 +58,12 @@ struct ContentView: View {
                     .accessibilityIdentifier("scan.stop")
                 }
 
+                Button { store.showsComparison = true } label: {
+                    Label("Compare…", systemImage: "rectangle.split.2x1")
+                }
+                .accessibilityIdentifier("compare.show")
+                .help("Compare two apps or versions")
+
                 Button {
                     store.showsResearchSubmission = true
                 } label: {
@@ -92,6 +98,9 @@ struct ContentView: View {
                         .accessibilityIdentifier("export.progress")
                 }
             }
+        }
+        .sheet(isPresented: $store.showsComparison) {
+            CompareView(store: store)
         }
         .sheet(isPresented: $store.showsIssues) {
             ScanIssuesView(store: store)
