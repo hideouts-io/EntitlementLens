@@ -10,7 +10,9 @@ import UniformTypeIdentifiers
 final class ScanStore {
     var showsComparison = false
     var comparison = ComparisonSession()
-    private let collectorBuild = CollectorBuildProvenance.bundled(in: .main)
+    var isWritingScan = false
+    private(set) var directCapture: DirectCapture?
+    let collectorBuild = CollectorBuildProvenance.bundled(in: .main)
     var findings: [ScanFinding] = []
     var issues: [ScanIssue] = []
     var statistics = ScanStatistics()
@@ -238,10 +240,13 @@ final class ScanStore {
 
     func startFileAppScan(at url: URL) {
         do {
-            let root = try ScanFileIntake.validatedRoot(at: url)
+            let file = try ScanFileIntake.validatedFile(at: url)
             // Validate options before startScan can replace the current result set.
             _ = try parsedExclusions(excludedPathsText)
-            startScan(roots: [root])
+            startScan(roots: [file.url.standardizedFileURL])
+            if file.kind == .bundle || file.kind == .machO {
+                directCapture = DirectCapture(scope: file.kind == .bundle ? .entireApp : .mainExecutable, startedAt: .now)
+            }
         } catch {
             lastError = "Could not start the selected scan: \(error.localizedDescription)"
         }
@@ -447,6 +452,7 @@ final class ScanStore {
         selectedFindingID = nil
         researchSelectedFindingIDs = []
         showsResearchSubmission = false
+        directCapture = nil
         scannedRoots = []
         lastError = nil
         isScanning = true

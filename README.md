@@ -163,6 +163,14 @@ A match describes observed signed declarations. It does not establish file ident
 
 The scope control applies to the **next capture**. Choose **Entire app** and capture both bundles again to include nested code. Main-only comparisons exclude helpers and extensions. Whole-app results group components by match status. A moved, conflicting or unassessed component can have incomplete evidence. Check the reported reasons before treating a one-sided record as a change.
 
+### Saving and reopening a baseline
+
+Use **Save Scan…** on a live comparison input or after a direct executable or app scan has finished or stopped. The local version 1 `.elscan` snapshot contains paths, typed values, hashes, settings, collector details and coverage. Treat it as private. Keep it outside the inspected inputs. This format is separate from JSON and CSV exports and research candidates.
+
+**Open Saved Scan…** loads a read-only A and clears B on success. Choose a live B explicitly. Opening uses the saved observations without visiting their recorded paths. A stopped scan remains partial even when no issues were recorded. Unvisited components stay unknown.
+
+Files are limited to 64 MiB and 16,384 findings and issues combined. Each newline-delimited JSON record is limited to 16 MiB, 64 levels, 200,000 nodes and 1 MiB per string. Unsupported versions, malformed files and selections above the limits leave the existing comparison intact.
+
 ## Entitlement and signature inspection
 
 EntitlementLens requests signing information through Security.framework, including `kSecCodeInfoEntitlementsDict`. For a universal binary, it constructs architecture-specific static-code views with `kSecCodeAttributeArchitecture` instead of assuming that every slice has identical declarations.

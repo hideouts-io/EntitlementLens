@@ -63,6 +63,7 @@ struct ContentView: View {
                 }
                 .accessibilityIdentifier("compare.show")
                 .help("Compare two apps or versions")
+                .disabled(store.isWritingScan)
 
                 Button {
                     store.showsResearchSubmission = true

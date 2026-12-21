@@ -47,7 +47,7 @@ final class NativeScopedIntakeUITests: XCTestCase {
             attachAppHierarchy(app, named: "Scoped intake toolbar readiness failure")
         }
         XCTAssertTrue(initialReady)
-        XCTAssertEqual(app.state, .runningForeground)
+        requireForeground(in: app)
         attachAppHierarchy(app, named: "Initial app hierarchy before scoped intake click")
 
         let executable = fixtures.appendingPathComponent("Selected/SelectedExecutable.universal")
@@ -105,25 +105,7 @@ final class NativeScopedIntakeUITests: XCTestCase {
         }
 
         let stopApp = fixtures.appendingPathComponent("Apps/StopFixture.app", isDirectory: true)
-        beginIntake(in: app)
-        choosePath(stopApp, in: app)
-        let status = element("results.scan-status", in: app)
-        let retainedCount = element("results.retained-count", in: app)
-        XCTAssertTrue(retainedCount.exists)
-        _ = try XCTUnwrap(Int(try value("results.retained-count", in: app)))
-        let runningWithResults = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value MATCHES %@", "^[1-9][0-9]*$"), object: retainedCount)
-        XCTAssertEqual(XCTWaiter.wait(for: [runningWithResults], timeout: 30), .completed,
-            "The controlled workload must still be scanning with partial results before Stop is tested.")
-        XCTAssertEqual(status.value as? String, "scanning")
-        let stop = app.buttons["scan.stop"]
-        XCTAssertTrue(stop.isEnabled)
-        requireForeground(in: app)
-        stop.click()
-        awaitStatus("cancelled", in: app)
-        XCTAssertEqual(try value("results.scan-roots", in: app), stopApp.path)
-        XCTAssertTrue(element("results.cancelled-coverage", in: app).exists)
-        XCTAssertFalse(stop.exists)
+        try stopWhileCollecting(stopApp, in: app)
         let cancelled = try exportSnapshot(in: app, to: directory.appendingPathComponent("BeforeCancel"))
         XCTAssertGreaterThan(cancelled.retainedCount, 0)
         XCTAssertLessThan(cancelled.retainedCount, 4_003)
@@ -267,6 +249,172 @@ final class NativeScopedIntakeUITests: XCTestCase {
         XCTAssertFalse(element("compare.group.ambiguous", in: app).exists)
         XCTAssertFalse(element("compare.group.unavailable", in: app).exists)
         attachScreenshot(app, named: "Helper changed once with unchanged main declarations")
+    }
+
+    @MainActor
+    func testSavedScanReopensWithoutOriginal() throws {
+        let folder = directory.appendingPathComponent("SavedComparison", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let source = folder.appendingPathComponent("Original.universal")
+        let selected = directory.appendingPathComponent("Fixtures/Selected")
+        try FileManager.default.copyItem(at: selected.appendingPathComponent("SelectedExecutable.universal"), to: source)
+        let expectedHash = try executableDigest(source)
+        let app = comparisonApplication()
+        selectComparisonInput(source, using: "compare.choose.A", in: app)
+        awaitComparisonValue("compare.hash.A", matching: expectedHash, in: app)
+        compareAction("compare.save.A", in: app)
+        let file = try confirmSavedScan(in: app, folder: folder)
+        XCTAssertTrue(element("compare.notice", in: app).waitForExistence(timeout: 10))
+        let savedBytes = try Data(contentsOf: file)
+        XCTAssertFalse(savedBytes.isEmpty)
+        XCTAssertEqual(try executableDigest(source), expectedHash)
+        app.terminate()
+        try FileManager.default.moveItem(at: source, to: folder.appendingPathComponent("Moved.universal"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        launchComparison(in: app)
+        selectComparisonInput(file, using: "compare.open", in: app)
+        awaitComparisonValue("compare.hash.A", matching: expectedHash, in: app)
+        XCTAssertTrue(element("compare.origin.A", in: app).exists)
+        XCTAssertFalse(app.buttons["compare.save.A"].exists)
+        let update = selected.appendingPathComponent("Updated.universal")
+        selectComparisonInput(update, using: "compare.choose.B", in: app)
+        awaitComparisonValue("compare.hash.B", matching: try executableDigest(update), in: app)
+        awaitComparisonValue("compare.summary..", matching: "^[1-9][0-9]* added · 0 removed · 0 changed .*", in: app)
+        attachScreenshot(app, named: "Reopened read-only baseline with original unavailable")
+        let prior = try value("compare.summary..", in: app)
+        let malformed = folder.appendingPathComponent("Malformed.elscan")
+        try Data("{".utf8).write(to: malformed, options: .withoutOverwriting)
+        selectComparisonInput(malformed, using: "compare.open", in: app)
+        XCTAssertTrue(element("compare.error", in: app).waitForExistence(timeout: 10))
+        XCTAssertEqual(try value("compare.hash.A", in: app), expectedHash)
+        XCTAssertEqual(try value("compare.hash.B", in: app), try executableDigest(update))
+        XCTAssertEqual(try value("compare.summary..", in: app), prior)
+        XCTAssertEqual(try Data(contentsOf: file), savedBytes)
+        XCTAssertEqual(try Data(contentsOf: malformed), Data("{".utf8))
+        try verifyStoppedScanRoundTrip(in: app)
+        XCTAssertEqual(try Data(contentsOf: file), savedBytes)
+    }
+
+    @MainActor
+    private func stopWhileCollecting(_ stopApp: URL, in app: XCUIApplication) throws {
+        beginIntake(in: app)
+        choosePath(stopApp, in: app)
+        let status = element("results.scan-status", in: app)
+        let retainedCount = element("results.retained-count", in: app)
+        XCTAssertTrue(retainedCount.exists)
+        _ = try XCTUnwrap(Int(try value("results.retained-count", in: app)))
+        let runningWithResults = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value MATCHES %@", "^[1-9][0-9]*$"), object: retainedCount)
+        XCTAssertEqual(XCTWaiter.wait(for: [runningWithResults], timeout: 30), .completed,
+            "The controlled workload must still be scanning with partial results before Stop is tested.")
+        XCTAssertEqual(status.value as? String, "scanning")
+        let stop = app.buttons["scan.stop"]
+        XCTAssertTrue(stop.isEnabled)
+        requireForeground(in: app)
+        stop.click()
+        awaitStatus("cancelled", in: app)
+        XCTAssertEqual(try value("results.scan-roots", in: app), stopApp.path)
+        XCTAssertTrue(element("results.cancelled-coverage", in: app).exists)
+        XCTAssertFalse(stop.exists)
+    }
+
+    @MainActor
+    private func confirmSavedScan(in app: XCUIApplication, folder: URL) throws -> URL {
+        let file = folder.appendingPathComponent("EntitlementLens.elscan")
+        let panel = app.dialogs["save-panel"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        let name = app.textFields["saveAsNameTextField"]
+        XCTAssertEqual(name.value as? String, file.lastPathComponent)
+        panel.typeKey("g", modifierFlags: [.command, .shift])
+        let field = app.textFields["PathTextField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeKey("a", modifierFlags: [.command])
+        field.typeText(folder.path)
+        XCTAssertEqual(field.value as? String, folder.path)
+        field.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        assertDisappeared(app.sheets["GoToWindow"], timeout: 5)
+        XCTAssertEqual(name.value as? String, file.lastPathComponent)
+        let save = app.buttons["OKButton"]
+        XCTAssertTrue(save.isEnabled && save.isHittable)
+        save.click()
+        assertDisappeared(panel, timeout: 5)
+        let written = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            FileManager.default.fileExists(atPath: file.path)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [written], timeout: 30), .completed)
+        return file
+    }
+
+    private struct StoppedManifest: Decodable {
+        let scope: String
+        let isPartial: Bool
+        let issueCount: Int
+        let findingCount: Int
+        let rootPath: String
+    }
+
+    @MainActor
+    private func verifyStoppedScanRoundTrip(in app: XCUIApplication) throws {
+        compareAction("compare.done", in: app)
+        assertDisappeared(app.buttons["compare.done"], timeout: 5)
+        let fixtures = directory.appendingPathComponent("Fixtures")
+        let stopApp = fixtures.appendingPathComponent("Apps/StopFixture.app", isDirectory: true)
+        try stopWhileCollecting(stopApp, in: app)
+        let count = try XCTUnwrap(Int(try value("results.retained-count", in: app)))
+        XCTAssertGreaterThan(count, 0)
+        XCTAssertLessThan(count, 4_003)
+        let folder = directory.appendingPathComponent("StoppedComparison", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        requireForeground(in: app)
+        app.typeKey("s", modifierFlags: [.command, .shift])
+        let file = try confirmSavedScan(in: app, folder: folder)
+        let savedBytes = try Data(contentsOf: file)
+        let header = try XCTUnwrap(savedBytes.split(separator: 0x0A, maxSplits: 1).first)
+        let manifest = try JSONDecoder().decode(StoppedManifest.self, from: Data(header))
+        XCTAssertEqual(manifest.rootPath, stopApp.path)
+        XCTAssertEqual(manifest.scope, "entireApp")
+        XCTAssertEqual(manifest.findingCount, count)
+        XCTAssertTrue(manifest.isPartial)
+        XCTAssertEqual(manifest.issueCount, 0, "This acceptance case requires a stopped scan without recorded issues.")
+
+        // Keep a different scan visible underneath Compare to catch accidental replacement.
+        let executable = fixtures.appendingPathComponent("Selected/SelectedExecutable.universal")
+        beginIntake(in: app)
+        choosePath(executable, in: app)
+        awaitStatus("idle", in: app)
+        let active = try resultSnapshot(in: app)
+        XCTAssertEqual(active.roots, executable.path)
+        XCTAssertEqual(active.retainedCount, 1)
+        XCTAssertEqual(active.rows.map(\.path), [executable.path])
+        compareAction("compare.show", in: app)
+        selectComparisonInput(file, using: "compare.open", in: app)
+        XCTAssertTrue(element("compare.partial", in: app).waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["compare.save.A"].exists)
+        XCTAssertFalse(element("compare.hash.B", in: app).exists)
+        attachScreenshot(app, named: "Stopped scan remains partial with zero issues")
+
+        selectComparisonInput(executable, using: "compare.choose.B", in: app)
+        awaitComparisonValue("compare.hash.B", matching: try executableDigest(executable), in: app)
+        awaitComparisonValue("compare.report.scope", matching: "Main executable only", in: app)
+        XCTAssertTrue(element("compare.report.exclusions", in: app).exists)
+        XCTAssertFalse(element("compare.group.onlyA", in: app).exists)
+        XCTAssertFalse(element("compare.group.onlyB", in: app).exists)
+
+        // With both scopes set to entire app, a helper absent from partial A must stay unassessed.
+        let entire = element("compare.scope.entireApp", in: app)
+        XCTAssertTrue(entire.isHittable)
+        requireForeground(in: app)
+        entire.click()
+        let completeApp = fixtures.appendingPathComponent("Apps/After.app", isDirectory: true)
+        selectComparisonInput(completeApp, using: "compare.choose.B", in: app)
+        awaitComparisonValue("compare.report.scope", matching: "Entire app", in: app)
+        XCTAssertTrue(element("compare.group.unavailable", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("compare.component.Contents/Helpers/Sync", in: app).exists)
+        XCTAssertFalse(element("compare.group.onlyB", in: app).exists)
+        compareAction("compare.done", in: app)
+        assertDisappeared(app.buttons["compare.done"], timeout: 5)
+        XCTAssertEqual(try resultSnapshot(in: app), active)
+        XCTAssertEqual(try Data(contentsOf: file), savedBytes)
     }
 
     @MainActor
