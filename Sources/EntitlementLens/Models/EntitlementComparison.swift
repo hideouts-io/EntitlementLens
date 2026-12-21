@@ -27,8 +27,18 @@ func compareEntitlements(
     installedSigning: SigningDetails,
     installedSlices: [MachOSlice]
 ) throws -> EntitlementComparison {
-    let sourceGroups = try comparisonGroups(signing: sourceSigning, slices: sourceSlices, side: "Source")
-    let installedGroups = try comparisonGroups(signing: installedSigning, slices: installedSlices, side: "Installed")
+    try compareEntitlements(
+        sourceSigning: sourceSigning, sourceSlices: sourceSlices, sourceLabel: "Source",
+        installedSigning: installedSigning, installedSlices: installedSlices, installedLabel: "Installed"
+    )
+}
+
+func compareEntitlements(
+    sourceSigning: SigningDetails, sourceSlices: [MachOSlice], sourceLabel: String,
+    installedSigning: SigningDetails, installedSlices: [MachOSlice], installedLabel: String
+) throws -> EntitlementComparison {
+    let sourceGroups = try comparisonGroups(signing: sourceSigning, slices: sourceSlices, side: sourceLabel)
+    let installedGroups = try comparisonGroups(signing: installedSigning, slices: installedSlices, side: installedLabel)
     let architectures = Set(sourceSlices.map(\.architecture) + installedSlices.map(\.architecture)).sorted()
     let scopes: [EntitlementSource] = [.standardDictionary] + architectures.map { .architecture($0) }
     let comparisons = try scopes.map { scope in
@@ -36,8 +46,8 @@ func compareEntitlements(
         let installedGroup = installedGroups[scope]
         let source = comparisonEvidence(group: sourceGroup, scope: scope, slices: sourceSlices)
         let installed = comparisonEvidence(group: installedGroup, scope: scope, slices: installedSlices)
-        let sourceEntries = try comparisonEntries(sourceGroup, scope: "Source \(scope.title)")
-        let installedEntries = try comparisonEntries(installedGroup, scope: "Installed \(scope.title)")
+        let sourceEntries = try comparisonEntries(sourceGroup, scope: "\(sourceLabel) \(scope.title)")
+        let installedEntries = try comparisonEntries(installedGroup, scope: "\(installedLabel) \(scope.title)")
         let entries = Set(sourceEntries.keys).union(installedEntries.keys).sorted().map { key in
             EntitlementDifference(key: key, sourceValue: sourceEntries[key], installedValue: installedEntries[key],
                 result: differenceKind(source: source, installed: installed,
@@ -46,8 +56,8 @@ func compareEntitlements(
         return EntitlementScopeComparison(scope: scope, source: source, installed: installed, entries: entries)
     }
     return EntitlementComparison(scopes: comparisons, warnings: Array(Set(
-        sourceSigning.extractionWarnings.map { "Source: \($0)" }
-            + installedSigning.extractionWarnings.map { "Installed: \($0)" }
+        sourceSigning.extractionWarnings.map { "\(sourceLabel): \($0)" }
+            + installedSigning.extractionWarnings.map { "\(installedLabel): \($0)" }
     )).sorted())
 }
 
