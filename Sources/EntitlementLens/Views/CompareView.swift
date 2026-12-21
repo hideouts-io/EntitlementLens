@@ -34,6 +34,18 @@ struct CompareView: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("compare.done")
             }
+            HStack {
+                Picker("Next capture", selection: $store.comparison.scope) {
+                    ForEach(ComparisonScope.allCases, id: \.self) { scope in
+                        Text(scope.title).tag(scope).accessibilityIdentifier("compare.scope.\(scope.rawValue)")
+                    }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .accessibilityIdentifier("compare.scope")
+                Spacer()
+            }
+            .disabled(session.isBusy)
             HStack(alignment: .top, spacing: 12) {
                 input(.a, selection: session.pair.a)
                 Button { store.swapComparison() } label: {
