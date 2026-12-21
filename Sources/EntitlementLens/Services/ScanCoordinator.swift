@@ -291,12 +291,8 @@ enum ScanCoordinator {
         let identity = try ArtifactAnalysisIdentity.capture(file)
         switch file.kind {
         case .machO, .bundle:
-            let signing = EntitlementExtractor.inspect(file.url)
+            let signing = try identity.checkedSigning(at: file.url)
             let carveURL = identity.analyzedURL
-            if let nativeExecutable = signing.mainExecutable,
-               URL(fileURLWithPath: nativeExecutable).resolvingSymlinksInPath() != carveURL.resolvingSymlinksInPath() {
-                throw ArtifactAnalysisIdentityError.changedExecutable(carveURL.path, nativeExecutable)
-            }
             let machO = try MachOInspector.inspectStaticFeatures(carveURL)
             let provenance = try ArtifactProvenanceCollector.collectInspectedCode(
                 sourceURL: file.url,

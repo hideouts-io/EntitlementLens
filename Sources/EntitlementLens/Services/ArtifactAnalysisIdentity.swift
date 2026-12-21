@@ -34,9 +34,7 @@ struct ArtifactAnalysisIdentity: Sendable {
     static func analyzedURL(for file: ClassifiedFile) throws -> URL {
         let analyzedURL: URL
         if file.kind == .bundle {
-            guard let executable = Bundle(url: file.url)?.executableURL else {
-                throw ArtifactAnalysisIdentityError.missingExecutable(file.url.path)
-            }
+            let executable = try bundleExecutable(at: file.url)
             let rootComponents = file.url.resolvingSymlinksInPath().pathComponents
             let executableComponents = executable.resolvingSymlinksInPath().pathComponents
             guard executableComponents.count > rootComponents.count,
@@ -48,6 +46,36 @@ struct ArtifactAnalysisIdentity: Sendable {
             analyzedURL = file.url.standardizedFileURL
         }
         return analyzedURL
+    }
+
+    /// Bundle instances cache an executable path across updates at the same URL.
+    /// Read the current macOS layout directly, leaving other layouts to the system resolver.
+    private static func bundleExecutable(at root: URL) throws -> URL {
+        let info = root.appendingPathComponent("Contents/Info.plist", isDirectory: false)
+        if FileManager.default.fileExists(atPath: info.path) {
+            let components = root.resolvingSymlinksInPath().pathComponents
+            guard info.resolvingSymlinksInPath().pathComponents.starts(with: components),
+                  let dictionary = CFBundleCopyInfoDictionaryInDirectory(root as CFURL) as NSDictionary?,
+                  let name = dictionary["CFBundleExecutable"] as? String,
+                  !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
+                throw ArtifactAnalysisIdentityError.missingExecutable(root.path)
+            }
+            return root.appendingPathComponent("Contents/MacOS", isDirectory: true)
+                .appendingPathComponent(name, isDirectory: false)
+        }
+        guard let executable = Bundle(url: root)?.executableURL else {
+            throw ArtifactAnalysisIdentityError.missingExecutable(root.path)
+        }
+        return executable
+    }
+
+    func checkedSigning(at codeURL: URL) throws -> SigningDetails {
+        let signing = EntitlementExtractor.inspect(codeURL)
+        if let nativeExecutable = signing.mainExecutable,
+           URL(fileURLWithPath: nativeExecutable).resolvingSymlinksInPath() != analyzedURL.resolvingSymlinksInPath() {
+            throw ArtifactAnalysisIdentityError.changedExecutable(analyzedURL.path, nativeExecutable)
+        }
+        return signing
     }
 
     func verifyProvenance(_ provenance: ArtifactProvenance) throws {
